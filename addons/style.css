@@ -735,6 +735,8 @@ body.kb-open .decoy-warning {
   color: var(--muted);
   align-self: flex-start;
   margin-top: 4px;
+  margin-bottom: 4px;
+  flex-shrink: 0;
 }
 .typing-dots { display: inline-flex; gap: 3px; }
 .typing-dots i {

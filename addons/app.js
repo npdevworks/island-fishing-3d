@@ -1,7 +1,7 @@
 // addons/app.js 
 // Realtime 2-Person Private Chat (Vanilla JS + Firebase v10 ES Modules via CDN)
 
-import { FIREBASE_CONFIG, CHAT_SETTINGS, PUSH_CONFIG, isFirebaseConfigured } from "./config.js?v=47";
+import { FIREBASE_CONFIG, CHAT_SETTINGS, PUSH_CONFIG, isFirebaseConfigured } from "./config.js?v=48";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
   getAuth,
@@ -671,7 +671,8 @@ function setCachedMyProfile(uid, profile) {
       displayName: profile.displayName || "",
       statusText: profile.statusText || "",
       avatarUrl: profile.avatarUrl || "",
-      avatarPath: profile.avatarPath || ""
+      avatarPath: profile.avatarPath || "",
+      cachedAt: Date.now()
     }));
   } catch {}
 }
@@ -1533,6 +1534,7 @@ async function autoJoinDefaultRoom(user) {
 
 async function enterAuthenticatedUser(user) {
   if (state.user && state.user.uid !== user.uid) {
+    cleanupRoomListeners();
     resetMyProfileState();
   }
   state.user = user;
@@ -1549,7 +1551,11 @@ async function enterAuthenticatedUser(user) {
     avatarPath: (cachedProf && cachedProf.avatarPath) || state.myProfile.avatarPath || ""
   };
 
+  const PROFILE_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
   const refreshProfileInBackground = () => {
+    if (cachedProf && typeof cachedProf.cachedAt === "number" && (Date.now() - cachedProf.cachedAt) < PROFILE_CACHE_TTL_MS) {
+      return;
+    }
     withTimeout(getDoc(doc(db, "users", user.uid)), 6000)
       .then((userSnap) => {
         if (!userSnap || !userSnap.exists() || !state.user || state.user.uid !== user.uid) return;
@@ -1634,6 +1640,13 @@ async function signInViaWorkerCode(secretCode) {
 
   if (data.roomCode) {
     setCachedJoinedRoom(data.uid, normalizeRoomCode(data.roomCode));
+  }
+  if (auth.currentUser && auth.currentUser.uid !== data.uid) {
+    cleanupRoomListeners();
+    resetMyProfileState();
+    state.roomId = null;
+    state.partnerUid = null;
+    state.partnerProfile = null;
   }
   state.sessionUnlocked = true;
   touchSessionAccess();
@@ -1844,6 +1857,9 @@ function notifyTypingActivity() {
     state.isTypingSent = true;
     state.lastTypingPingAt = now;
     updateMyMemberFields({ typing: true, typingUpdatedAt: serverTimestamp() });
+    if (state.features.readReceipts) {
+      markVisiblePartnerMessagesRead();
+    }
   }
   if (state.typingTimerId) clearTimeout(state.typingTimerId);
   state.typingTimerId = setTimeout(() => {
@@ -1911,8 +1927,15 @@ function updatePartnerHeader() {
   const typingDate = p.typingUpdatedAt && typeof p.typingUpdatedAt.toDate === "function" ? p.typingUpdatedAt.toDate() : null;
   const isTyping = isInChat && Boolean(p.typing) && (!typingDate || Date.now() - typingDate.getTime() < 7500);
 
+  const wasTypingHidden = els.typingIndicator.classList.contains("hidden");
+  const wasNearBot = isNearBottom() || performance.now() <= state.initialScrollUntilMs;
+
   els.partnerStatusDot.className = `status-dot ${isInChat ? "online" : (isInGame ? "game" : "offline")}`;
   els.typingIndicator.classList.toggle("hidden", !isTyping);
+
+  if (isTyping && wasTypingHidden && wasNearBot) {
+    scrollToBottom();
+  }
 
   if (isTyping) {
     els.partnerSub.textContent = t("typing");
@@ -1958,6 +1981,24 @@ function cleanupRoomListeners() {
   state.lastReadMarkedMsgId = null;
   state.readMarkedIds.clear();
   state.camoAutoFillPages = 0;
+  // Wipe mounted chat DOM immediately so locking or switching accounts never flashes previous account messages
+  if (els.messagesList) els.messagesList.replaceChildren();
+  if (els.emptyState) els.emptyState.classList.add("hidden");
+  if (els.loadMoreWrap) els.loadMoreWrap.classList.add("hidden");
+  if (els.typingIndicator) els.typingIndicator.classList.add("hidden");
+  if (els.newMsgBtn) els.newMsgBtn.classList.add("hidden");
+  if (els.silentAlertBanner) els.silentAlertBanner.classList.add("hidden");
+  if (els.partnerName) els.partnerName.textContent = "";
+  if (els.partnerSub) {
+    els.partnerSub.textContent = "";
+    els.partnerSub.classList.remove("typing-text");
+  }
+  if (els.partnerAvatar) els.partnerAvatar.classList.add("hidden");
+  if (els.partnerAvatarFallback) {
+    els.partnerAvatarFallback.textContent = "?";
+    els.partnerAvatarFallback.classList.remove("hidden");
+  }
+  if (els.partnerStatusDot) els.partnerStatusDot.className = "status-dot offline";
   renderPinnedBar();
 }
 
@@ -2191,7 +2232,7 @@ async function loadOlderMessages() {
       const batchAsc = docs.map((d) => ({ id: d.id, ...d.data(), _pending: false, _fromCache: false })).reverse();
       state.olderMessages = [...batchAsc, ...state.olderMessages];
 
-      // Incremental DOM update: existing rows stay mounted (zero flicker / preserves momentum)
+      // Incremental DOM update: existing rows stay mounted (zero flicker)
       renderAllMessages();
 
       if (anchorEl && anchorEl.isConnected) {
@@ -2210,6 +2251,7 @@ async function loadOlderMessages() {
     showToast(err.message || t("errGeneric"), true);
   } finally {
     state.isLoadingOlder = false;
+    state.lastOlderLoadEndMs = Date.now();
     els.loadMoreBtn.disabled = false;
     els.loadMoreBtn.classList.remove("is-loading");
     els.loadMoreBtn.textContent = t("loadOlder");
@@ -2271,7 +2313,8 @@ async function markVisiblePartnerMessagesRead() {
 
   if (!state.features.readReceipts) return;
 
-  const alreadyReadByCursor = msgMs > 0 && state.myReadCursorMs >= msgMs;
+  const newestAlreadyHasReadBy = Boolean(newestPartnerMsg.readBy && newestPartnerMsg.readBy[uid]);
+  const alreadyReadByCursor = newestAlreadyHasReadBy || (msgMs > 0 && state.myReadCursorMs >= msgMs);
   const needCursorUpdate = !alreadyReadByCursor && state.lastReadMarkedMsgId !== newestPartnerMsg.id;
 
   if (!needCursorUpdate && toMarkMsgs.length === 0) return;
@@ -4775,6 +4818,11 @@ function initEvents() {
   const cancelInitialScrollLock = () => { state.initialScrollUntilMs = 0; };
   els.timeline.addEventListener("touchstart", cancelInitialScrollLock, { passive: true });
   els.timeline.addEventListener("wheel", cancelInitialScrollLock, { passive: true });
+  const isMobileTouchUi =
+    isIosDevice() ||
+    /Android|Mobile|iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
+    Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+
   let scrollCheckRaf = 0;
   els.timeline.addEventListener("scroll", () => {
     if (scrollCheckRaf) return;
@@ -4782,15 +4830,20 @@ function initEvents() {
       scrollCheckRaf = 0;
       const nearBot = isNearBottom();
       timelineStickyBottom = nearBot;
-      const prefetchPx = 220;
-      if (
-        state.initialScrollDone &&
-        performance.now() > state.initialScrollUntilMs &&
-        els.timeline.scrollTop < prefetchPx &&
-        state.hasMoreOlder &&
-        !state.isLoadingOlder
-      ) {
-        loadOlderMessages();
+      // On mobile/touch (Option A): disable auto-load during momentum scroll to prevent iOS jump/stutter and save Reads (user taps #load-more-btn)
+      if (!isMobileTouchUi) {
+        const prefetchPx = 220;
+        const cooldownOk = Date.now() - (state.lastOlderLoadEndMs || 0) >= 500;
+        if (
+          state.initialScrollDone &&
+          performance.now() > state.initialScrollUntilMs &&
+          cooldownOk &&
+          els.timeline.scrollTop < prefetchPx &&
+          state.hasMoreOlder &&
+          !state.isLoadingOlder
+        ) {
+          loadOlderMessages();
+        }
       }
       if (nearBot && state.unreadNewCount > 0) {
         state.unreadNewCount = 0;
