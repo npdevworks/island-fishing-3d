@@ -1,7 +1,7 @@
 // addons/app.js 
 // Realtime 2-Person Private Chat (Vanilla JS + Firebase v10 ES Modules via CDN)
 
-import { FIREBASE_CONFIG, CHAT_SETTINGS, PUSH_CONFIG, isFirebaseConfigured } from "./config.js?v=48";
+import { FIREBASE_CONFIG, CHAT_SETTINGS, PUSH_CONFIG, isFirebaseConfigured } from "./config.js?v=49";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
   getAuth,
@@ -69,7 +69,7 @@ const I18N = {
     pwUpdatedOk: "เปลี่ยนรหัสผ่านสำเร็จแล้ว (UID และประวัติแชตเดิมอยู่ครบ)",
     pwErrGeneric: "ไม่สามารถเปลี่ยนรหัสผ่านได้ กรุณาลองใหม่",
     reconnecting: "กำลังเชื่อมต่อใหม่...",
-    loadOlder: "โหลดข้อความเก่าเพิ่มเติม",
+    loadOlder: "แตะเพื่อโหลดข้อความเก่าเพิ่มเติม",
     loadingOlder: "กำลังโหลด...",
     emptyRoomTitle: "เริ่มบทสนทนาส่วนตัว",
     emptyRoomSub: "พิมพ์ข้อความแรกเพื่อเริ่มแชตได้เลย",
@@ -243,7 +243,7 @@ const I18N = {
     pwUpdatedOk: "Password updated successfully (UID and chat history preserved).",
     pwErrGeneric: "Could not update password. Please try again.",
     reconnecting: "Reconnecting...",
-    loadOlder: "Load older messages",
+    loadOlder: "Click to load older messages",
     loadingOlder: "Loading...",
     emptyRoomTitle: "Start your private chat",
     emptyRoomSub: "Send the first message to start chatting.",
