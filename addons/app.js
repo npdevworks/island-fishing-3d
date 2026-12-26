@@ -1,7 +1,7 @@
 // addons/app.js 
 // Realtime 2-Person Private Chat (Vanilla JS + Firebase v10 ES Modules via CDN)
 
-import { FIREBASE_CONFIG, CHAT_SETTINGS, PUSH_CONFIG, isFirebaseConfigured } from "./config.js?v=46";
+import { FIREBASE_CONFIG, CHAT_SETTINGS, PUSH_CONFIG, isFirebaseConfigured } from "./config.js?v=47";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
   getAuth,
@@ -805,6 +805,7 @@ const state = {
   presenceOfflineSent: false,
   presenceOfflinePromise: null,
   pushInFlight: false,
+  pushSyncInFlight: false,
   partnerReadCursorTs: null,
   partnerReadCursorMs: 0,
   myReadCursorMs: 0,
@@ -2204,7 +2205,6 @@ async function loadOlderMessages() {
       }
 
       if (state.camoMode) ensureCamoScrollable();
-      markVisiblePartnerMessagesRead();
     }
   } catch (err) {
     showToast(err.message || t("errGeneric"), true);
@@ -2241,16 +2241,19 @@ async function markVisiblePartnerMessagesRead() {
   clearPendingNotificationsAndBadge();
 
   const uid = state.user.uid;
-  const all = getCombinedMessages();
+  // Scan only liveMessages (newest page) so scrolling old history never triggers retroactive readBy writes
+  const recent = state.liveMessages;
   let newestPartnerMsg = null;
   const toMarkMsgs = [];
 
-  for (let i = 0; i < all.length; i++) {
-    const m = all[i];
+  for (let i = 0; i < recent.length; i++) {
+    const m = recent[i];
     if (m.senderId !== uid && !m.deleted && !m._pending) {
       newestPartnerMsg = m;
+      const mMs = toTimestampMs(m.createdAt);
       const hasMyRead = Boolean(m.readBy && m.readBy[uid]);
-      if (hasMyRead) {
+      const coveredByCursor = mMs > 0 && state.myReadCursorMs >= mMs;
+      if (hasMyRead || coveredByCursor) {
         state.readMarkedIds.add(m.id);
       } else if (!state.readMarkedIds.has(m.id)) {
         toMarkMsgs.push(m);
@@ -4194,7 +4197,8 @@ function countActiveMyPushDevices(currentSubEndpoint = "") {
 }
 
 async function syncExistingPushSubscriptionToFirestore(force = false) {
-  if (!state.user || !state.roomId) return;
+  if (!state.user || !state.roomId || state.pushSyncInFlight || !navigator.onLine) return;
+  state.pushSyncInFlight = true;
   try {
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
     if (Notification.permission !== "granted") return;
@@ -4209,7 +4213,10 @@ async function syncExistingPushSubscriptionToFirestore(force = false) {
     const missingInRemote = Boolean(state.myMemberData) && (!storedEntry || storedEntry.endpoint !== subJson.endpoint);
     if (!force && !missingInRemote && safeLocalGet(SYNCED_PUSH_KEY, "") === sig) return;
     await saveMyPushSubscriptionToFirestore(subJson);
-  } catch {}
+  } catch {
+  } finally {
+    state.pushSyncInFlight = false;
+  }
 }
 
 async function getAppServiceWorkerReg() {
@@ -4775,7 +4782,7 @@ function initEvents() {
       scrollCheckRaf = 0;
       const nearBot = isNearBottom();
       timelineStickyBottom = nearBot;
-      const prefetchPx = Math.max(450, Math.round(els.timeline.clientHeight * 0.7));
+      const prefetchPx = 220;
       if (
         state.initialScrollDone &&
         performance.now() > state.initialScrollUntilMs &&

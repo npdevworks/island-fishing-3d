@@ -22,7 +22,7 @@ export const CHAT_SETTINGS = {
   decoyConfirmKeyword: "DELETE",    // คำหลอกสำหรับหน้า Delete ข้อมูลแอป
   decoyAccessCode: "0000",          // รหัสหลอก: พิมพ์แล้วเปิดหน้า System Diagnostics ปลอม
   autoHideOnAppSwitch: true,        // ซ่อนแชทกลับหน้าเกมอัตโนมัติเมื่อสลับแอปหรือล็อกหน้าจอ
-  pageSize: 28,                     // โหลดข้อความทีละ 28 ข้อความ (เลื่อนอ่านได้ต่อเนื่องขึ้น)
+  pageSize: 20,                     // โหลดข้อความทีละ 20 ข้อความ (สมดุลระหว่างความลื่นกับโควตา)
   heartbeatIntervalMs: 180000,      // ส่ง heartbeat ทุก 3 นาที (เมื่อเปิดใช้)
   offlineThresholdMs: 240000,       // เกิน 4 นาทีถือว่าออฟไลน์
   typingTimeoutMs: 2000,            // หยุดพิมพ์เกิน 2 วินาทีให้เคลียร์สถานะกำลังพิมพ์
